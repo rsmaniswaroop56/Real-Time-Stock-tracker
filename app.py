@@ -1,14 +1,23 @@
 """
 app.py
-Main Streamlit application for the Real-Time Stock Price Tracker.
+Main Streamlit application for the Real-Time Stock Market Analysis &
+Tracking Dashboard.
 """
 
 import streamlit as st
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from stock_api import fetch_stock_info, fetch_historical_data, fetch_multiple_histories, StockDataError
-from charts import plot_price_history, plot_volume, plot_comparison_chart
+from stock_api import (
+    fetch_stock_info,
+    fetch_historical_data,
+    fetch_historical_data_range,
+    fetch_multiple_histories,
+    fetch_watchlist_snapshot,
+    StockDataError,
+)
+from charts import plot_price_history, plot_candlestick_chart, plot_volume, plot_comparison_chart
+from analysis import calc_returns_summary, calc_volatility, calc_52_week_range, calc_top_movers
 from utils import (
     format_currency,
     format_large_number,
@@ -18,6 +27,7 @@ from utils import (
     save_watchlist,
     add_technical_indicators,
     check_price_alert,
+    format_market_status,
 )
 
 try:
@@ -29,7 +39,7 @@ except ImportError:
 
 # ---------- Page setup ----------
 st.set_page_config(
-    page_title="Real-Time Stock Price Tracker",
+    page_title="Stock Market Analysis Dashboard",
     page_icon="📈",
     layout="wide",
 )
@@ -42,17 +52,29 @@ if "active_ticker" not in st.session_state:
 
 
 # ---------- Sidebar ----------
-st.sidebar.title("📈 Stock Tracker")
+st.sidebar.title("📈 Stock Dashboard")
 
 ticker_input = st.sidebar.text_input(
     "Search stock ticker", value=st.session_state.active_ticker
 ).strip().upper()
 
-period_label = st.sidebar.selectbox(
-    "Historical period",
-    ["1 Day", "5 Days", "1 Month", "6 Months", "1 Year"],
-    index=2,
-)
+st.sidebar.subheader("Historical Period")
+use_custom_range = st.sidebar.checkbox("Use custom date range", value=False)
+
+if use_custom_range:
+    today = datetime.now().date()
+    date_range = st.sidebar.date_input(
+        "Select range",
+        value=(today - timedelta(days=90), today),
+        max_value=today,
+    )
+    period_label = "Custom Range"
+else:
+    period_label = st.sidebar.selectbox(
+        "Period",
+        ["1 Day", "5 Days", "1 Month", "6 Months", "1 Year"],
+        index=2,
+    )
 
 refresh_enabled = st.sidebar.toggle("Auto-refresh", value=False)
 refresh_interval = st.sidebar.radio(
@@ -88,8 +110,32 @@ if st.sidebar.button("Add"):
         save_watchlist(st.session_state.watchlist)
         st.rerun()
 
+if st.session_state.watchlist:
+    with st.sidebar.expander("📊 Top Gainers / Losers"):
+        try:
+            with st.spinner("Checking watchlist movers..."):
+                snapshot = fetch_watchlist_snapshot(st.session_state.watchlist)
+            gainers, losers = calc_top_movers(snapshot, top_n=3)
+
+            st.markdown("**Top Gainers**")
+            if gainers:
+                for t, pct in gainers:
+                    st.write(f"🟢 {t}  {pct:+.2f}%")
+            else:
+                st.caption("No data available.")
+
+            st.markdown("**Top Losers**")
+            if losers:
+                for t, pct in losers:
+                    st.write(f"🔴 {t}  {pct:+.2f}%")
+            else:
+                st.caption("No data available.")
+        except Exception as e:
+            st.caption(f"Couldn't load movers: {e}")
+
 st.sidebar.markdown("---")
-st.sidebar.subheader("📐 Chart Indicators")
+st.sidebar.subheader("🕯️ Chart Type")
+chart_type = st.sidebar.radio("Style", ["Line", "Candlestick"], horizontal=True)
 show_sma = st.sidebar.checkbox("Show SMA (20)", value=False)
 show_ema = st.sidebar.checkbox("Show EMA (20)", value=False)
 
@@ -110,7 +156,7 @@ active_ticker = st.session_state.active_ticker
 
 
 # ---------- Main content ----------
-st.title("Real-Time Stock Price Tracker")
+st.title("📈 Stock Market Analysis & Tracking Dashboard")
 st.caption(f"Last updated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
 if not active_ticker:
@@ -128,7 +174,7 @@ except Exception as e:
     st.error(f"An unexpected error occurred: {e}")
     st.stop()
 
-# Header: company name + price + change
+# Header: company name + market status + price + change
 current_price = info["current_price"]
 prev_close = info["previous_close"]
 pct_change = calc_percentage_change(current_price, prev_close)
@@ -136,10 +182,12 @@ price_delta = None
 if current_price is not None and prev_close is not None:
     price_delta = current_price - prev_close
 
-col_header1, col_header2 = st.columns([3, 1])
+col_header1, col_header2, col_header3 = st.columns([3, 1, 1])
 with col_header1:
     st.subheader(f"{info['company_name']} ({info['ticker']})")
 with col_header2:
+    st.write(format_market_status(info.get("market_state")))
+with col_header3:
     if active_ticker not in st.session_state.watchlist:
         if st.button("☆ Add to Watchlist"):
             st.session_state.watchlist.append(active_ticker)
@@ -173,32 +221,76 @@ detail_cols[3].metric("Day Low", format_currency(info["day_low"]))
 detail_cols2 = st.columns(4)
 detail_cols2[0].metric("Volume", format_large_number(info["volume"]))
 detail_cols2[1].metric("Market Cap", format_large_number(info["market_cap"]))
-detail_cols2[2].metric("Currency", info["currency"])
-detail_cols2[3].empty()
+detail_cols2[2].metric("52-Week High", format_currency(info.get("fifty_two_week_high")))
+detail_cols2[3].metric("52-Week Low", format_currency(info.get("fifty_two_week_low")))
 
 st.markdown("---")
 
 # Historical data
 try:
     with st.spinner("Loading historical data..."):
-        history_df = fetch_historical_data(active_ticker, period_label)
+        if use_custom_range and isinstance(date_range, tuple) and len(date_range) == 2:
+            history_df = fetch_historical_data_range(active_ticker, date_range[0], date_range[1])
+        else:
+            history_df = fetch_historical_data(active_ticker, period_label)
 except StockDataError as e:
     st.warning(str(e))
     history_df = pd.DataFrame()
 
 if not history_df.empty:
-    chart_tab, volume_tab, data_tab, compare_tab = st.tabs(
-        ["Price Chart", "Volume", "Raw Data", "Compare"]
+    chart_tab, volume_tab, returns_tab, data_tab, compare_tab = st.tabs(
+        ["Price Analysis", "Volume", "Returns & Volatility", "Raw Data", "Compare"]
     )
 
     with chart_tab:
         chart_df = add_technical_indicators(history_df) if (show_sma or show_ema) else history_df
-        fig = plot_price_history(chart_df, active_ticker, period_label, show_sma=show_sma, show_ema=show_ema)
+        if chart_type == "Candlestick":
+            fig = plot_candlestick_chart(chart_df, active_ticker, period_label, show_sma=show_sma, show_ema=show_ema)
+        else:
+            fig = plot_price_history(chart_df, active_ticker, period_label, show_sma=show_sma, show_ema=show_ema)
         st.plotly_chart(fig, use_container_width=True)
 
     with volume_tab:
         vol_fig = plot_volume(history_df, active_ticker)
         st.plotly_chart(vol_fig, use_container_width=True)
+
+    with returns_tab:
+        st.subheader("📈 Returns")
+        returns = calc_returns_summary(history_df)
+        ret_cols = st.columns(4)
+
+        def _fmt_return(val):
+            return f"{val:+.2f}%" if val is not None else "N/A (insufficient history)"
+
+        ret_cols[0].metric("Daily Return", _fmt_return(returns["daily"]))
+        ret_cols[1].metric("7-Day Return", _fmt_return(returns["seven_day"]))
+        ret_cols[2].metric("30-Day Return", _fmt_return(returns["thirty_day"]))
+        ret_cols[3].metric("1-Year Return", _fmt_return(returns["one_year"]))
+        st.caption(
+            "Returns marked 'insufficient history' need more data than the selected period "
+            "provides — try a longer period (e.g. 1 Year) to see them."
+        )
+
+        st.markdown("---")
+        st.subheader("📉 Volatility")
+        volatility = calc_volatility(history_df, annualize=True)
+        vol_cols = st.columns(2)
+        vol_cols[0].metric(
+            "Annualized Historical Volatility",
+            f"{volatility:.2f}%" if volatility is not None else "N/A",
+        )
+        vol_cols[1].caption(
+            "Volatility measures how much the daily closing price swings around its "
+            "average, annualized for comparability. Higher = more price fluctuation "
+            "and risk; lower = more stable/predictable price behavior over this period."
+        )
+
+        st.markdown("---")
+        st.subheader("52-Week Range")
+        week_range = calc_52_week_range(info, history_df)
+        range_cols = st.columns(2)
+        range_cols[0].metric("52-Week High", format_currency(week_range["high"]))
+        range_cols[1].metric("52-Week Low", format_currency(week_range["low"]))
 
     with data_tab:
         st.dataframe(history_df, use_container_width=True, hide_index=True)
@@ -213,9 +305,10 @@ if not history_df.empty:
         )
         all_compare_tickers = list(dict.fromkeys([active_ticker] + compare_tickers))
         if len(all_compare_tickers) > 1:
+            compare_period = period_label if not use_custom_range else "6 Months"
             with st.spinner("Fetching comparison data..."):
-                histories = fetch_multiple_histories(all_compare_tickers, period_label)
-            compare_fig = plot_comparison_chart(histories, period_label)
+                histories = fetch_multiple_histories(all_compare_tickers, compare_period)
+            compare_fig = plot_comparison_chart(histories, compare_period)
             st.plotly_chart(compare_fig, use_container_width=True)
         else:
             st.info("Select at least one more ticker above to compare.")
