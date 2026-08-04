@@ -5,6 +5,15 @@ object-oriented design — `Stock`, `Watchlist`, and `PriceAlert` classes — ra
 collection of functions. It searches stocks, tracks live prices, and displays candlestick charts,
 returns, a persistent watchlist, price alerts, and multi-stock comparison.
 
+## Interface
+
+The dashboard uses a trading-terminal theme (`ui.py`) instead of Streamlit's plain default look —
+navy/dark or clean/light (your choice, via a **Theme** toggle at the top of the sidebar), with
+monospaced prices (JetBrains Mono, like real trading platforms use for price alignment), green/red
+for gains/losses, and a **live scrolling ticker tape** at the top showing your watchlist's prices
+and % change, similar to what you'd see on Yahoo Finance or CNBC. All charts (`charts.py`) restyle
+themselves to match whichever theme is active, so nothing looks mismatched.
+
 ## What makes this a "Python project" and not just a dashboard
 
 Most beginner stock-tracker projects are one flat script that calls an API and prints results.
@@ -64,9 +73,10 @@ streamlit run app.py
 stock_tracker/
 ├── app.py            # Streamlit UI and page layout
 ├── stock_api.py        # yfinance data fetching + error handling
-├── analysis.py          # Returns, volatility, 52-week range, top movers
-├── charts.py             # Plotly chart builders (line, candlestick, volume, comparison)
-├── utils.py               # Formatting, watchlist persistence, indicators, alerts, market status
+├── analysis.py           # Returns, volatility, 52-week range, top movers
+├── charts.py              # Plotly chart builders (line, candlestick, volume, comparison)
+├── ui.py                    # Dark theme CSS + scrolling ticker tape component
+├── utils.py                  # Formatting, watchlist persistence, indicators, alerts, market status
 ├── requirements.txt
 ├── watchlist.json      # auto-created on first run to persist your watchlist
 └── assets/
